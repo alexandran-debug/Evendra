@@ -1,0 +1,26 @@
+# Dependencias
+**/node_modules/
+**/vendor/
+
+# Expo
+**/.expo/
+**/dist/
+
+# Laravel y variables de entorno
+**/.env
+**/.env.*
+!**/.env.example
+
+# Cachés y registros
+**/cache/
+**/logs/
+*.log
+
+# Archivos del sistema
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Archivos temporales
+*.tmp
+*.bak
