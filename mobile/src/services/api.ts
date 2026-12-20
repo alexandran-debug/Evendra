@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 
-const API_URL = 'http://10.0.2.2:8000/api';
+const API_URL = 'http://192.168.1.114:8000/api';
 const TOKEN_KEY = 'evendra_auth_token';
 
 export interface User {
