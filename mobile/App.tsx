@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -16,6 +17,8 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import * as Location from 'expo-location';
 import {
   Event as EvendraEvent,
   EventPayload,
@@ -23,12 +26,14 @@ import {
   createEvent,
   deleteEvent,
   getCurrentUser,
+  getEventImageUrl,
   getEvents,
   getStoredToken,
   login,
   logout,
   register,
   updateEvent,
+  uploadEventImage,
 } from './src/services/api';
 
 const COLORS = {
@@ -72,6 +77,13 @@ export default function App() {
   const [eventPrice, setEventPrice] = useState('0');
   const [eventCapacity, setEventCapacity] = useState('');
   const [savingEvent, setSavingEvent] = useState(false);
+  const [cameraVisible, setCameraVisible] = useState(false);
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const cameraRef = useRef<CameraView>(null);
+  const [capturedImage, setCapturedImage] = useState<string | null>(null);
+  const [eventLatitude, setEventLatitude] = useState<number | null>(null);
+  const [eventLongitude, setEventLongitude] = useState<number | null>(null);
+  const [gpsLoading, setGpsLoading] = useState(false);
 
   const loadEvents = useCallback(async (authToken: string) => {
     try {
@@ -177,15 +189,65 @@ export default function App() {
     setEditingEvent(null);
     setEventTitle('');
     setEventDescription('');
-    setEventCategory('Música');
+    setEventCategory('M\u00fasica');
     setEventDate(new Date(Date.now() + 86400000).toISOString().slice(0, 16));
     setEventLocation('');
     setEventPrice('0');
     setEventCapacity('');
+    setCapturedImage(null);
+    setEventLatitude(null);
+    setEventLongitude(null);
     setError('');
     setEventModalVisible(true);
   };
 
+  const openEventCamera = async () => {
+    try {
+      if (!cameraPermission?.granted) {
+        const permission = await requestCameraPermission();
+        if (!permission.granted) {
+          Alert.alert('Permiso necesario', 'Debes permitir el acceso a la camara.');
+          return;
+        }
+      }
+      setCameraVisible(true);
+    } catch {
+      Alert.alert('Camara no disponible', 'No fue posible acceder a la camara.');
+    }
+  };
+
+  const takeEventPhoto = async () => {
+    try {
+      const photo = await cameraRef.current?.takePictureAsync({ quality: 0.7 });
+      if (photo?.uri) {
+        setCapturedImage(photo.uri);
+        setCameraVisible(false);
+      }
+    } catch {
+      Alert.alert('Error', 'No fue posible tomar la fotografia.');
+    }
+  };
+
+  const captureEventLocation = async () => {
+    setGpsLoading(true);
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== 'granted') {
+        Alert.alert('Permiso necesario', 'Debes permitir el acceso a la ubicacion.');
+        return;
+      }
+      const position = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      setEventLatitude(position.coords.latitude);
+      setEventLongitude(position.coords.longitude);
+      Alert.alert('Ubicacion registrada', 'Las coordenadas GPS se agregaron al evento.');
+    } catch {
+      Alert.alert('Error de ubicacion', 'No fue posible obtener las coordenadas GPS.');
+    } finally {
+      setGpsLoading(false);
+    }
+  };
   const openEditEvent = (event: EvendraEvent) => {
     setEditingEvent(event);
     setEventTitle(event.title);
@@ -195,6 +257,9 @@ export default function App() {
     setEventLocation(event.location);
     setEventPrice(String(Number(event.price)));
     setEventCapacity(event.capacity ? String(event.capacity) : '');
+    setCapturedImage(null);
+    setEventLatitude(event.latitude != null ? Number(event.latitude) : null);
+    setEventLongitude(event.longitude != null ? Number(event.longitude) : null);
     setError('');
     setEventModalVisible(true);
   };
@@ -244,21 +309,35 @@ export default function App() {
       location: eventLocation.trim(),
       price: parsedPrice,
       capacity: parsedCapacity,
+      latitude: eventLatitude,
+      longitude: eventLongitude,
     };
 
     setSavingEvent(true);
     setError('');
 
     try {
+      let savedEvent: EvendraEvent;
+
       if (editingEvent) {
-        await updateEvent(token, editingEvent.id, payload);
-        Alert.alert('Evento actualizado', 'Los cambios se guardaron correctamente.');
+        savedEvent = await updateEvent(token, editingEvent.id, payload);
       } else {
-        await createEvent(token, payload);
-        Alert.alert('Evento creado', 'Tu evento ya está disponible en Evendra.');
+        savedEvent = await createEvent(token, payload);
       }
 
+      if (capturedImage) {
+        await uploadEventImage(token, savedEvent.id, capturedImage);
+      }
+
+      Alert.alert(
+        editingEvent ? 'Evento actualizado' : 'Evento creado',
+        capturedImage
+          ? 'El evento y su fotografía se guardaron correctamente.'
+          : 'Los datos del evento se guardaron correctamente.',
+      );
+
       setEventModalVisible(false);
+      setCapturedImage(null);
       await loadEvents(token);
     } catch (err) {
       setError(
@@ -691,9 +770,17 @@ export default function App() {
                 accessibilityLabel={`${event.title}. ${event.category}. ${formatDate(event.event_date)}. ${event.location}. ${formatPrice(event.price)}`}
               >
                 <View style={styles.eventVisual}>
-                  <View style={styles.eventVisualCircle}>
-                    <Ionicons name={categoryIcon(event.category)} size={34} color="#FFFFFF" />
-                  </View>
+                  {event.image_path ? (
+                    <Image
+                      source={{ uri: getEventImageUrl(event.image_path) ?? undefined }}
+                      style={{ width: '100%', height: '100%', position: 'absolute' }}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View style={styles.eventVisualCircle}>
+                      <Ionicons name={categoryIcon(event.category)} size={34} color="#FFFFFF" />
+                    </View>
+                  )}
                   <View style={styles.eventCategoryBadge}>
                     <Text style={styles.eventCategoryText}>{event.category}</Text>
                   </View>
@@ -721,6 +808,15 @@ export default function App() {
                       {event.location}
                     </Text>
                   </View>
+
+                  {event.latitude != null && event.longitude != null && (
+                    <View style={styles.eventDetail}>
+                      <Ionicons name="navigate-outline" size={16} color={COLORS.primary} />
+                      <Text style={styles.eventDetailText}>
+                        GPS: {Number(event.latitude).toFixed(6)}, {Number(event.longitude).toFixed(6)}
+                      </Text>
+                    </View>
+                  )}
 
                   <View style={styles.eventBottom}>
                     <Text style={styles.eventPrice}>{formatPrice(event.price)}</Text>
@@ -848,6 +944,51 @@ export default function App() {
               />
 
               <Text style={styles.formLabel}>Precio en pesos chilenos</Text>
+              <Text style={styles.formLabel}>Fotografía del evento</Text>
+              <TouchableOpacity
+                style={[styles.primaryButton, { marginBottom: 12 }]}
+                onPress={openEventCamera}
+                accessibilityRole="button"
+              >
+                <Text style={styles.primaryButtonText}>
+                  {capturedImage ? 'Tomar otra fotografía' : 'Abrir cámara'}
+                </Text>
+              </TouchableOpacity>
+
+              {capturedImage ? (
+                <Image
+                  source={{ uri: capturedImage }}
+                  style={{ width: '100%', height: 180, borderRadius: 14, marginBottom: 14 }}
+                  resizeMode="cover"
+                />
+              ) : editingEvent?.image_path ? (
+                <Text style={styles.formHint}>El evento ya tiene una fotografía. Puedes tomar otra para reemplazarla.</Text>
+              ) : (
+                <Text style={styles.formHint}>Puedes agregar una fotografía del evento.</Text>
+              )}
+
+              <Text style={styles.formLabel}>Ubicación GPS</Text>
+              <TouchableOpacity
+                style={[styles.primaryButton, { marginBottom: 10 }]}
+                onPress={captureEventLocation}
+                disabled={gpsLoading}
+                accessibilityRole="button"
+              >
+                {gpsLoading ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryButtonText}>
+                    {eventLatitude !== null ? 'Actualizar ubicación GPS' : 'Obtener ubicación GPS'}
+                  </Text>
+                )}
+              </TouchableOpacity>
+
+              {eventLatitude !== null && eventLongitude !== null && (
+                <Text style={styles.formHint}>
+                  Coordenadas: {eventLatitude.toFixed(6)}, {eventLongitude.toFixed(6)}
+                </Text>
+              )}
+
               <TextInput
                 style={styles.formInput}
                 value={eventPrice}
@@ -900,6 +1041,40 @@ export default function App() {
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
+      </Modal>
+          <Modal
+        visible={cameraVisible}
+        animationType="slide"
+        onRequestClose={() => setCameraVisible(false)}
+      >
+        <View style={{ flex: 1, backgroundColor: '#000000' }}>
+          <CameraView ref={cameraRef} style={{ flex: 1 }} facing="back" />
+          <View style={{
+            padding: 24,
+            paddingBottom: 36,
+            flexDirection: 'row',
+            justifyContent: 'space-around',
+            alignItems: 'center',
+            backgroundColor: '#171717',
+          }}>
+            <TouchableOpacity onPress={() => setCameraVisible(false)}>
+              <Text style={{ color: '#FFFFFF', fontSize: 16 }}>Cancelar</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={takeEventPhoto}
+              accessibilityRole="button"
+              accessibilityLabel="Tomar fotografía"
+              style={{
+                width: 66,
+                height: 66,
+                borderRadius: 33,
+                borderWidth: 5,
+                borderColor: '#FFFFFF',
+                backgroundColor: COLORS.primary,
+              }}
+            />
+          </View>
+        </View>
       </Modal>
     </SafeAreaView>
   );

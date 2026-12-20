@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Event;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 
 class EventController extends Controller
 {
@@ -93,6 +94,34 @@ class EventController extends Controller
         ]);
     }
 
+
+    /**
+     * Subir o reemplazar la imagen de un evento propio.
+     */
+    public function uploadImage(Request $request, Event $event): JsonResponse
+    {
+        abort_unless(
+            $event->user_id === $request->user()->id,
+            403,
+            'No tienes permiso para modificar este evento.'
+        );
+
+        $validated = $request->validate([
+            'image' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+        ]);
+
+        if ($event->image_path) {
+            Storage::disk('public')->delete($event->image_path);
+        }
+
+        $path = $request->file('image')->store('events', 'public');
+        $event->update(['image_path' => $path]);
+
+        return response()->json([
+            'message' => 'Imagen del evento guardada correctamente.',
+            'event' => $event->fresh(),
+        ]);
+    }
     /**
      * Eliminar un evento propio.
      */

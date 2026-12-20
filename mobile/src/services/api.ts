@@ -1,6 +1,8 @@
+import { File } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 
-const API_URL = 'http://192.168.1.114:8000/api';
+const API_BASE_URL = 'http://192.168.1.114:8000';
+const API_URL = `${API_BASE_URL}/api`;
 const TOKEN_KEY = 'evendra_auth_token';
 
 export interface User {
@@ -184,4 +186,39 @@ export async function logout(token: string): Promise<void> {
   } finally {
     await SecureStore.deleteItemAsync(TOKEN_KEY);
   }
+}
+
+export function getEventImageUrl(imagePath: string | null): string | null {
+  if (!imagePath) return null;
+  return `${API_BASE_URL}/storage/${imagePath.replace(/^\/+/, '')}`;
+}
+
+export async function uploadEventImage(
+  token: string,
+  eventId: number,
+  imageUri: string,
+): Promise<Event> {
+  const formData = new FormData();
+  const imageFile = new File(imageUri);
+  formData.append('image', imageFile, 'event.jpg');
+
+  const response = await fetch(`${API_URL}/events/${eventId}/image`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: formData,
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    const validationErrors = data.errors
+      ? Object.values(data.errors).flat().join('\n')
+      : '';
+    throw new Error(validationErrors || data.message || `Error al subir imagen (${response.status}).`);
+  }
+
+  return data.event as Event;
 }

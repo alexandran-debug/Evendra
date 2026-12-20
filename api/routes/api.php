@@ -17,5 +17,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/events/{event}', [EventController::class, 'show']);
     Route::post('/events', [EventController::class, 'store']);
     Route::put('/events/{event}', [EventController::class, 'update']);
+    Route::post('/events/{event}/image', [EventController::class, 'uploadImage']);
     Route::delete('/events/{event}', [EventController::class, 'destroy']);
 });
