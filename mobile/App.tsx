@@ -1,115 +1,587 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  RefreshControl,
   SafeAreaView,
-  View,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
   Text,
   TextInput,
-  ScrollView,
   TouchableOpacity,
-  StyleSheet,
-  StatusBar,
+  View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import {
+  Event as EvendraEvent,
+  EventPayload,
+  User,
+  createEvent,
+  deleteEvent,
+  getCurrentUser,
+  getEvents,
+  getStoredToken,
+  login,
+  logout,
+  register,
+  updateEvent,
+} from './src/services/api';
 
-const categories = [
-  { name: 'Todos', icon: 'apps-outline' as const },
-  { name: 'M\u00fasica', icon: 'musical-notes-outline' as const },
-  { name: 'Tecnolog\u00eda', icon: 'laptop-outline' as const },
-  { name: 'Gastronom\u00eda', icon: 'restaurant-outline' as const },
-  { name: 'Deportes', icon: 'football-outline' as const },
-];
+const COLORS = {
+  primary: '#7654D6',
+  primaryDark: '#5D3DB7',
+  background: '#F7F6FB',
+  surface: '#FFFFFF',
+  text: '#24213A',
+  muted: '#89869B',
+  border: '#EAE7F1',
+  softPurple: '#F0ECFC',
+  success: '#258A62',
+  danger: '#C74757',
+};
 
-const events = [
-  {
-    id: 1,
-    title: 'Festival de M\u00fasica Urbana',
-    category: 'M\u00fasica',
-    date: 'S\u00c1B, 26 DIC \u00b7 18:00',
-    location: 'Parque Bicentenario, Santiago',
-    price: '$12.000',
-    color: '#E9DDFB',
-    icon: 'musical-notes' as const,
-    featured: true,
-  },
-  {
-    id: 2,
-    title: 'Encuentro de Innovaci\u00f3n Digital',
-    category: 'Tecnolog\u00eda',
-    date: 'DOM, 27 DIC \u00b7 10:00',
-    location: 'Centro Cultural, Santiago',
-    price: '$8.000',
-    color: '#DDEBFF',
-    icon: 'laptop' as const,
-    featured: false,
-  },
-  {
-    id: 3,
-    title: 'Feria de Sabores Locales',
-    category: 'Gastronom\u00eda',
-    date: 'LUN, 28 DIC \u00b7 12:00',
-    location: 'Barrio Italia, Santiago',
-    price: 'Gratis',
-    color: '#FCE8D9',
-    icon: 'restaurant' as const,
-    featured: false,
-  },
-];
+const CATEGORIES = ['Todos', 'Música', 'Tecnología', 'Gastronomía', 'Deportes'];
 
 export default function App() {
-  const [selectedCategory, setSelectedCategory] = useState('Todos');
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [events, setEvents] = useState<EvendraEvent[]>([]);
+  const [category, setCategory] = useState('Todos');
   const [search, setSearch] = useState('');
-  const [activeTab, setActiveTab] = useState('Inicio');
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [eventModalVisible, setEventModalVisible] = useState(false);
+  const [editingEvent, setEditingEvent] = useState<EvendraEvent | null>(null);
+  const [eventTitle, setEventTitle] = useState('');
+  const [eventDescription, setEventDescription] = useState('');
+  const [eventCategory, setEventCategory] = useState('Música');
+  const [eventDate, setEventDate] = useState(
+    new Date(Date.now() + 86400000).toISOString().slice(0, 16),
+  );
+  const [eventLocation, setEventLocation] = useState('');
+  const [eventPrice, setEventPrice] = useState('0');
+  const [eventCapacity, setEventCapacity] = useState('');
+  const [savingEvent, setSavingEvent] = useState(false);
 
-  const filteredEvents = events.filter((event) => {
-    const matchesCategory =
-      selectedCategory === 'Todos' || event.category === selectedCategory;
-    const matchesSearch =
-      String(event.title ?? '').toLowerCase().includes(search.toLowerCase()) ||
-      String(event.location ?? '').toLowerCase().includes(search.toLowerCase());
+  const loadEvents = useCallback(async (authToken: string) => {
+    try {
+      const result = await getEvents(authToken);
+      setEvents(result);
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No fue posible cargar los eventos.');
+    }
+  }, []);
 
-    return matchesCategory && matchesSearch;
-  });
+  useEffect(() => {
+    let active = true;
+
+    const restoreSession = async () => {
+      try {
+        const savedToken = await getStoredToken();
+
+        if (!savedToken) return;
+
+        const currentUser = await getCurrentUser(savedToken);
+        const currentEvents = await getEvents(savedToken);
+
+        if (active) {
+          setToken(savedToken);
+          setUser(currentUser);
+          setEvents(currentEvents);
+        }
+      } catch {
+        const savedToken = await getStoredToken();
+        if (savedToken) {
+          await logout(savedToken).catch(() => undefined);
+        }
+      } finally {
+        if (active) setCheckingSession(false);
+      }
+    };
+
+    restoreSession();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const filteredEvents = useMemo(() => {
+    const normalizedSearch = search.trim().toLowerCase();
+
+    return events.filter((event) => {
+      const matchesCategory =
+        category === 'Todos' ||
+        event.category.toLowerCase() === category.toLowerCase();
+
+      const matchesSearch =
+        !normalizedSearch ||
+        event.title.toLowerCase().includes(normalizedSearch) ||
+        event.location.toLowerCase().includes(normalizedSearch) ||
+        event.category.toLowerCase().includes(normalizedSearch);
+
+      return matchesCategory && matchesSearch;
+    });
+  }, [events, category, search]);
+
+  const handleAuthentication = async () => {
+    setError('');
+
+    if (!email.trim() || !password.trim()) {
+      setError('Ingresa tu correo electrónico y contraseña.');
+      return;
+    }
+
+    if (authMode === 'register' && !name.trim()) {
+      setError('Ingresa tu nombre para crear la cuenta.');
+      return;
+    }
+
+    if (password.length < 8) {
+      setError('La contraseña debe tener al menos 8 caracteres.');
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      const response =
+        authMode === 'login'
+          ? await login(email.trim(), password)
+          : await register(name.trim(), email.trim(), password);
+
+      setToken(response.token);
+      setUser(response.user);
+      setEvents([]);
+      await loadEvents(response.token);
+      setPassword('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No fue posible completar el acceso.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openCreateEvent = () => {
+    setEditingEvent(null);
+    setEventTitle('');
+    setEventDescription('');
+    setEventCategory('Música');
+    setEventDate(new Date(Date.now() + 86400000).toISOString().slice(0, 16));
+    setEventLocation('');
+    setEventPrice('0');
+    setEventCapacity('');
+    setError('');
+    setEventModalVisible(true);
+  };
+
+  const openEditEvent = (event: EvendraEvent) => {
+    setEditingEvent(event);
+    setEventTitle(event.title);
+    setEventDescription(event.description ?? '');
+    setEventCategory(event.category);
+    setEventDate(new Date(event.event_date).toISOString().slice(0, 16));
+    setEventLocation(event.location);
+    setEventPrice(String(Number(event.price)));
+    setEventCapacity(event.capacity ? String(event.capacity) : '');
+    setError('');
+    setEventModalVisible(true);
+  };
+
+  const handleSaveEvent = async () => {
+    if (!token) return;
+
+    if (
+      !eventTitle.trim() ||
+      !eventCategory.trim() ||
+      !eventDate ||
+      !eventLocation.trim()
+    ) {
+      setError('Completa el título, categoría, fecha y ubicación.');
+      return;
+    }
+
+    const parsedDate = new Date(eventDate);
+    const parsedPrice = Number(eventPrice);
+    const parsedCapacity = eventCapacity.trim()
+      ? Number(eventCapacity)
+      : null;
+
+    if (Number.isNaN(parsedDate.getTime()) || parsedDate <= new Date()) {
+      setError('La fecha del evento debe ser válida y futura.');
+      return;
+    }
+
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setError('Ingresa un precio válido igual o mayor que cero.');
+      return;
+    }
+
+    if (
+      parsedCapacity !== null &&
+      (!Number.isInteger(parsedCapacity) || parsedCapacity < 1)
+    ) {
+      setError('La capacidad debe ser un número entero mayor que cero.');
+      return;
+    }
+
+    const payload: EventPayload = {
+      title: eventTitle.trim(),
+      description: eventDescription.trim() || null,
+      category: eventCategory.trim(),
+      event_date: parsedDate.toISOString(),
+      location: eventLocation.trim(),
+      price: parsedPrice,
+      capacity: parsedCapacity,
+    };
+
+    setSavingEvent(true);
+    setError('');
+
+    try {
+      if (editingEvent) {
+        await updateEvent(token, editingEvent.id, payload);
+        Alert.alert('Evento actualizado', 'Los cambios se guardaron correctamente.');
+      } else {
+        await createEvent(token, payload);
+        Alert.alert('Evento creado', 'Tu evento ya está disponible en Evendra.');
+      }
+
+      setEventModalVisible(false);
+      await loadEvents(token);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'No fue posible guardar el evento.',
+      );
+    } finally {
+      setSavingEvent(false);
+    }
+  };
+
+  const handleDeleteEvent = (event: EvendraEvent) => {
+    if (!token) return;
+
+    Alert.alert(
+      'Eliminar evento',
+      `¿Seguro que deseas eliminar "${event.title}"? Esta acción no se puede deshacer.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteEvent(token, event.id);
+              await loadEvents(token);
+              Alert.alert('Evento eliminado', 'El evento se eliminó correctamente.');
+            } catch (err) {
+              Alert.alert(
+                'No se pudo eliminar',
+                err instanceof Error ? err.message : 'Inténtalo nuevamente.',
+              );
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const handleLogout = () => {
+    Alert.alert('Cerrar sesión', '¿Quieres salir de tu cuenta?', [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Cerrar sesión',
+        style: 'destructive',
+        onPress: async () => {
+          if (token) await logout(token).catch(() => undefined);
+          setToken(null);
+          setUser(null);
+          setEvents([]);
+          setEmail('');
+          setPassword('');
+          setSearch('');
+          setCategory('Todos');
+          setError('');
+        },
+      },
+    ]);
+  };
+
+  const refreshEvents = async () => {
+    if (!token) return;
+    setRefreshing(true);
+    await loadEvents(token);
+    setRefreshing(false);
+  };
+
+  const formatDate = (value: string) => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return 'Fecha por confirmar';
+
+    return new Intl.DateTimeFormat('es-CL', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'America/Santiago',
+    }).format(date);
+  };
+
+  const formatTime = (value: string) => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+
+    return new Intl.DateTimeFormat('es-CL', {
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'America/Santiago',
+    }).format(date);
+  };
+
+  const formatPrice = (value: string) => {
+    const amount = Number(value);
+
+    if (!Number.isFinite(amount) || amount <= 0) return 'Gratis';
+
+    return new Intl.NumberFormat('es-CL', {
+      style: 'currency',
+      currency: 'CLP',
+      maximumFractionDigits: 0,
+    }).format(amount);
+  };
+
+  const categoryIcon = (value: string): keyof typeof Ionicons.glyphMap => {
+    const normalized = value.toLowerCase();
+
+    if (normalized.includes('música') || normalized.includes('musica')) return 'musical-notes';
+    if (normalized.includes('tecnología') || normalized.includes('tecnologia')) return 'laptop';
+    if (normalized.includes('gastronomía') || normalized.includes('gastronomia')) return 'restaurant';
+    if (normalized.includes('deporte')) return 'football';
+    return 'calendar';
+  };
+
+  if (checkingSession) {
+    return (
+      <SafeAreaView style={styles.loadingScreen}>
+        <StatusBar barStyle="dark-content" />
+        <View style={styles.logoMark}>
+          <Ionicons name="ticket" size={30} color="#FFFFFF" />
+        </View>
+        <Text style={styles.brandLoading}>evendra</Text>
+        <ActivityIndicator color={COLORS.primary} size="large" />
+        <Text style={styles.loadingText}>Preparando tu experiencia...</Text>
+      </SafeAreaView>
+    );
+  }
+
+  if (!token || !user) {
+    return (
+      <SafeAreaView style={styles.authScreen}>
+        <StatusBar barStyle="dark-content" />
+        <KeyboardAvoidingView
+          style={styles.authKeyboard}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <ScrollView
+            contentContainerStyle={styles.authContent}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View style={styles.authBrand}>
+              <View style={styles.logoMark}>
+                <Ionicons name="ticket" size={30} color="#FFFFFF" />
+              </View>
+              <Text style={styles.brandName}>evendra</Text>
+              <Text style={styles.brandSubtitle}>Conecta con experiencias únicas</Text>
+            </View>
+
+            <View style={styles.authCard}>
+              <Text style={styles.authTitle}>
+                {authMode === 'login' ? '¡Qué bueno verte!' : 'Crea tu cuenta'}
+              </Text>
+              <Text style={styles.authDescription}>
+                {authMode === 'login'
+                  ? 'Inicia sesión para descubrir tus próximos eventos.'
+                  : 'Regístrate y comienza a descubrir nuevas experiencias.'}
+              </Text>
+
+              {authMode === 'register' && (
+                <View style={styles.inputGroup}>
+                  <Text style={styles.inputLabel}>Nombre</Text>
+                  <View style={styles.inputWrapper}>
+                    <Ionicons name="person-outline" size={19} color={COLORS.muted} />
+                    <TextInput
+                      style={styles.textInput}
+                      placeholder="Tu nombre"
+                      placeholderTextColor="#A6A2B4"
+                      value={name}
+                      onChangeText={setName}
+                      autoCapitalize="words"
+                      accessibilityLabel="Nombre"
+                      returnKeyType="next"
+                    />
+                  </View>
+                </View>
+              )}
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Correo electrónico</Text>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="mail-outline" size={19} color={COLORS.muted} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="nombre@correo.com"
+                    placeholderTextColor="#A6A2B4"
+                    value={email}
+                    onChangeText={setEmail}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    accessibilityLabel="Correo electrónico"
+                    returnKeyType="next"
+                  />
+                </View>
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Contraseña</Text>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="lock-closed-outline" size={19} color={COLORS.muted} />
+                  <TextInput
+                    style={styles.textInput}
+                    placeholder="Mínimo 8 caracteres"
+                    placeholderTextColor="#A6A2B4"
+                    value={password}
+                    onChangeText={setPassword}
+                    secureTextEntry
+                    autoCapitalize="none"
+                    accessibilityLabel="Contraseña"
+                    returnKeyType="done"
+                    onSubmitEditing={handleAuthentication}
+                  />
+                </View>
+              </View>
+
+              <TouchableOpacity
+          style={styles.createEventButton}
+          onPress={openCreateEvent}
+          accessibilityRole="button"
+          accessibilityLabel="Crear un nuevo evento"
+        >
+          <Ionicons name="add-circle-outline" size={21} color="#FFFFFF" />
+          <Text style={styles.createEventButtonText}>Crear evento</Text>
+        </TouchableOpacity>
+
+        {!!error && (
+                <View style={styles.errorBox} accessibilityRole="alert">
+                  <Ionicons name="alert-circle-outline" size={19} color={COLORS.danger} />
+                  <Text style={styles.errorText}>{error}</Text>
+                </View>
+              )}
+
+              <TouchableOpacity
+                style={[styles.primaryButton, busy && styles.buttonDisabled]}
+                onPress={handleAuthentication}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel={authMode === 'login' ? 'Iniciar sesión' : 'Crear cuenta'}
+              >
+                {busy ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <>
+                    <Text style={styles.primaryButtonText}>
+                      {authMode === 'login' ? 'Iniciar sesión' : 'Crear cuenta'}
+                    </Text>
+                    <Ionicons name="arrow-forward" size={19} color="#FFFFFF" />
+                  </>
+                )}
+              </TouchableOpacity>
+
+              <View style={styles.authSwitch}>
+                <Text style={styles.authSwitchText}>
+                  {authMode === 'login' ? '¿Aún no tienes cuenta?' : '¿Ya tienes una cuenta?'}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    setAuthMode(authMode === 'login' ? 'register' : 'login');
+                    setError('');
+                  }}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.authSwitchLink}>
+                    {authMode === 'login' ? ' Regístrate' : ' Inicia sesión'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <Text style={styles.authFooter}>EVENDRA · Vive cada experiencia</Text>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    );
+  }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-
-
-      <View style={styles.header}>
-        <View style={styles.brand}>
-          <View style={styles.logo}>
-            <Ionicons name="ticket" size={22} color="#FFFFFF" />
-          </View>
-          <Text style={styles.brandName}>evendra</Text>
-        </View>
-
-        <TouchableOpacity
-          style={styles.notificationButton}
-          accessibilityRole="button"
-          accessibilityLabel="Notificaciones"
-        >
-          <Ionicons name="notifications-outline" size={23} color="#292536" />
-          <View style={styles.notificationDot} />
-        </TouchableOpacity>
-      </View>
+    <SafeAreaView style={styles.screen}>
+      <StatusBar barStyle="dark-content" />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={styles.homeContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={refreshEvents}
+            tintColor={COLORS.primary}
+            colors={[COLORS.primary]}
+          />
+        }
       >
-        <View style={styles.greeting}>
-          <Text style={styles.eyebrow}>DESCUBRE EXPERIENCIAS</Text>
-          <Text style={styles.heading}>Encuentra tu proximo evento.</Text>
-          <Text style={styles.subtitle}>
-            Momentos únicos comienzan con un buen plan.
+        <View style={styles.topBar}>
+          <View style={styles.brandRow}>
+            <View style={styles.smallLogo}>
+              <Ionicons name="ticket" size={19} color="#FFFFFF" />
+            </View>
+            <Text style={styles.brandName}>evendra</Text>
+          </View>
+
+          <TouchableOpacity
+            style={styles.profileButton}
+            onPress={handleLogout}
+            accessibilityRole="button"
+            accessibilityLabel={`Cuenta de ${user.name}. Toca para cerrar sesión`}
+          >
+            <Text style={styles.profileInitial}>
+              {user.name.trim().charAt(0).toUpperCase()}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.welcomeBlock}>
+          <Text style={styles.greeting}>Hola, {user.name.split(' ')[0]} 👋</Text>
+          <Text style={styles.heroTitle}>Encuentra tu próximo evento.</Text>
+          <Text style={styles.heroSubtitle}>
+            Descubre experiencias, comparte momentos y crea recuerdos.
           </Text>
         </View>
 
         <View style={styles.searchBox}>
-          <Ionicons name="search-outline" size={21} color="#8C8798" />
+          <Ionicons name="search-outline" size={21} color={COLORS.muted} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Buscar eventos o lugares..."
-            placeholderTextColor="#A5A1AE"
+            placeholder="Busca eventos o lugares..."
+            placeholderTextColor="#A6A2B4"
             value={search}
             onChangeText={setSearch}
             accessibilityLabel="Buscar eventos o lugares"
@@ -121,13 +593,13 @@ export default function App() {
               accessibilityRole="button"
               accessibilityLabel="Limpiar búsqueda"
             >
-              <Ionicons name="close-circle" size={20} color="#8C8798" />
+              <Ionicons name="close-circle" size={20} color={COLORS.muted} />
             </TouchableOpacity>
           )}
         </View>
 
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Categorias</Text>
+        <View style={styles.sectionHeading}>
+          <Text style={styles.sectionTitle}>Explora categorías</Text>
         </View>
 
         <ScrollView
@@ -135,449 +607,856 @@ export default function App() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.categoryList}
         >
-          {categories.map((category) => {
-            const active = selectedCategory === category.name;
+          {CATEGORIES.map((item) => {
+            const selected = category === item;
 
             return (
               <TouchableOpacity
-                key={category.name}
-                style={[styles.category, active && styles.categoryActive]}
-                onPress={() => setSelectedCategory(category.name)}
+                key={item}
+                style={[styles.categoryChip, selected && styles.categoryChipSelected]}
+                onPress={() => setCategory(item)}
                 accessibilityRole="button"
-                accessibilityState={{ selected: active }}
+                accessibilityLabel={`Categoría ${item}`}
+                accessibilityState={{ selected }}
               >
-                <Ionicons
-                  name={category.icon}
-                  size={17}
-                  color={active ? '#FFFFFF' : '#716B7D'}
-                />
-                <Text
-                  style={[
-                    styles.categoryText,
-                    active && styles.categoryTextActive,
-                  ]}
-                >
-                  {category.name}
+                <Text style={[styles.categoryText, selected && styles.categoryTextSelected]}>
+                  {item}
                 </Text>
               </TouchableOpacity>
             );
           })}
         </ScrollView>
 
-        <View style={styles.sectionHeader}>
+        <View style={styles.eventsHeading}>
           <View>
-            <Text style={styles.sectionTitle}>Eventos destacados</Text>
-            <Text style={styles.sectionCaption}>
-              Planes que no te puedes perder
+            <Text style={styles.sectionTitle}>Eventos para ti</Text>
+            <Text style={styles.eventsSubtitle}>
+              {filteredEvents.length} {filteredEvents.length === 1 ? 'evento disponible' : 'eventos disponibles'}
             </Text>
           </View>
           <TouchableOpacity
-            onPress={() => {
-              setSelectedCategory('Todos');
-              setSearch('');
-            }}
+            onPress={refreshEvents}
             accessibilityRole="button"
-            accessibilityLabel="Ver todos los eventos"
-        >
-            <Text style={styles.seeAll}>Ver todos</Text>
+            accessibilityLabel="Actualizar eventos"
+            style={styles.refreshButton}
+          >
+            <Ionicons name="refresh-outline" size={20} color={COLORS.primary} />
           </TouchableOpacity>
         </View>
 
-        {filteredEvents.length === 0 ? (
-          <View style={styles.emptyState}>
-            <Ionicons name="calendar-outline" size={34} color="#9992A8" />
-            <Text style={styles.emptyTitle}>No encontramos eventos</Text>
-            <Text style={styles.emptyText}>
-              Prueba con otra búsqueda o categoría.
-            </Text>
+        <TouchableOpacity
+          style={styles.createEventButton}
+          onPress={openCreateEvent}
+          accessibilityRole="button"
+          accessibilityLabel="Crear un nuevo evento"
+        >
+          <Ionicons name="add-circle-outline" size={21} color="#FFFFFF" />
+          <Text style={styles.createEventButtonText}>Crear evento</Text>
+        </TouchableOpacity>
+
+        {!!error && (
+          <View style={styles.errorBox} accessibilityRole="alert">
+            <Ionicons name="alert-circle-outline" size={19} color={COLORS.danger} />
+            <Text style={styles.errorText}>{error}</Text>
           </View>
-        ) : (
-          filteredEvents.map((event) => (
-            <TouchableOpacity
-              key={event.id}
-              style={styles.eventCard}
-              activeOpacity={0.85}
-              accessibilityRole="button"
-              accessibilityLabel={`${event.title}, ${event.date}, ${event.price}`}
-            >
-              <View style={[styles.eventArtwork, { backgroundColor: event.color }]}>
-                <View style={styles.artworkCircle}>
-                  <Ionicons name={event.icon} size={43} color="#51416F" />
-                </View>
-                <Text style={styles.artworkLabel}>EVENDRA</Text>
-                {event.featured && (
-                  <View style={styles.featuredBadge}>
-                    <Ionicons name="star" size={11} color="#FFFFFF" />
-                    <Text style={styles.featuredText}>DESTACADO</Text>
-                  </View>
-                )}
-              </View>
-
-              <View style={styles.eventInfo}>
-                <Text style={styles.eventCategory}>{event.category.toUpperCase()}</Text>
-                <Text style={styles.eventTitle}>{event.title}</Text>
-
-                <View style={styles.eventDetail}>
-                  <Ionicons name="calendar-outline" size={15} color="#817A90" />
-                  <Text style={styles.detailText}>{event.date}</Text>
-                </View>
-
-                <View style={styles.eventDetail}>
-                  <Ionicons name="location-outline" size={15} color="#817A90" />
-                  <Text style={styles.detailText}>{event.location}</Text>
-                </View>
-
-                <View style={styles.eventFooter}>
-                  <Text style={styles.eventPrice}>{event.price}</Text>
-                  <View style={styles.arrowButton}>
-                    <Ionicons name="arrow-forward" size={17} color="#FFFFFF" />
-                  </View>
-                </View>
-              </View>
-            </TouchableOpacity>
-          ))
         )}
 
-        <View style={styles.bottomMessage}>
-          <Ionicons name="sparkles-outline" size={17} color="#8870B4" />
-          <Text style={styles.bottomMessageText}>
-            Hay experiencias esperando por ti.
-          </Text>
+        {filteredEvents.length === 0 ? (
+          <View style={styles.emptyState}>
+            <View style={styles.emptyIcon}>
+              <Ionicons name="calendar-outline" size={34} color={COLORS.primary} />
+            </View>
+            <Text style={styles.emptyTitle}>No encontramos eventos</Text>
+            <Text style={styles.emptyDescription}>
+              Prueba con otra búsqueda o selecciona una categoría diferente.
+            </Text>
+            <TouchableOpacity
+              onPress={() => {
+                setSearch('');
+                setCategory('Todos');
+              }}
+              style={styles.clearButton}
+              accessibilityRole="button"
+            >
+              <Text style={styles.clearButtonText}>Ver todos los eventos</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.eventList}>
+            {filteredEvents.map((event) => (
+              <View
+                key={event.id}
+                style={styles.eventCard}
+                accessible
+                accessibilityLabel={`${event.title}. ${event.category}. ${formatDate(event.event_date)}. ${event.location}. ${formatPrice(event.price)}`}
+              >
+                <View style={styles.eventVisual}>
+                  <View style={styles.eventVisualCircle}>
+                    <Ionicons name={categoryIcon(event.category)} size={34} color="#FFFFFF" />
+                  </View>
+                  <View style={styles.eventCategoryBadge}>
+                    <Text style={styles.eventCategoryText}>{event.category}</Text>
+                  </View>
+                </View>
+
+                <View style={styles.eventInfo}>
+                  <Text style={styles.eventTitle}>{event.title}</Text>
+
+                  {!!event.description && (
+                    <Text style={styles.eventDescription} numberOfLines={2}>
+                      {event.description}
+                    </Text>
+                  )}
+
+                  <View style={styles.eventDetail}>
+                    <Ionicons name="calendar-outline" size={16} color={COLORS.primary} />
+                    <Text style={styles.eventDetailText}>
+                      {formatDate(event.event_date)} · {formatTime(event.event_date)}
+                    </Text>
+                  </View>
+
+                  <View style={styles.eventDetail}>
+                    <Ionicons name="location-outline" size={16} color={COLORS.primary} />
+                    <Text style={styles.eventDetailText} numberOfLines={1}>
+                      {event.location}
+                    </Text>
+                  </View>
+
+                  <View style={styles.eventBottom}>
+                    <Text style={styles.eventPrice}>{formatPrice(event.price)}</Text>
+                    <Text style={styles.eventOrganizer}>
+                      {event.user?.name ? `Por ${event.user.name}` : 'Evento Evendra'}
+                    </Text>
+                  </View>
+
+                  {event.user_id === user.id && (
+                    <View style={styles.eventActions}>
+                      <TouchableOpacity
+                        style={styles.editEventButton}
+                        onPress={() => openEditEvent(event)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Editar ${event.title}`}
+                      >
+                        <Ionicons name="create-outline" size={17} color={COLORS.primary} />
+                        <Text style={styles.editEventText}>Editar</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.deleteEventButton}
+                        onPress={() => handleDeleteEvent(event)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Eliminar ${event.title}`}
+                      >
+                        <Ionicons name="trash-outline" size={17} color={COLORS.danger} />
+                        <Text style={styles.deleteEventText}>Eliminar</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>Hecho para vivir más experiencias.</Text>
+          <Text style={styles.footerBrand}>EVENDRA</Text>
         </View>
       </ScrollView>
+      <Modal
+        visible={eventModalVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setEventModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.eventModal}>
+            <View style={styles.modalHeader}>
+              <View>
+                <Text style={styles.modalTitle}>
+                  {editingEvent ? 'Editar evento' : 'Crear evento'}
+                </Text>
+                <Text style={styles.modalSubtitle}>
+                  Completa los datos de tu experiencia.
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setEventModalVisible(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Cerrar formulario"
+              >
+                <Ionicons name="close-circle" size={28} color={COLORS.muted} />
+              </TouchableOpacity>
+            </View>
 
-      <View style={styles.bottomNav}>
-        {[
-          { name: 'Inicio', icon: 'home' as const, inactive: 'home-outline' as const },
-          { name: 'Explorar', icon: 'compass' as const, inactive: 'compass-outline' as const },
-          { name: 'Crear', icon: 'add-circle' as const, inactive: 'add-circle-outline' as const },
-          { name: 'Perfil', icon: 'person' as const, inactive: 'person-outline' as const },
-        ].map((tab) => {
-          const active = activeTab === tab.name;
-
-          return (
-            <TouchableOpacity
-              key={tab.name}
-              style={styles.navItem}
-              onPress={() => setActiveTab(tab.name)}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={tab.name}
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
             >
-              <Ionicons
-                name={active ? tab.icon : tab.inactive}
-                size={23}
-                color={active ? '#7854B5' : '#9691A1'}
+              <Text style={styles.formLabel}>Título *</Text>
+              <TextInput
+                style={styles.formInput}
+                value={eventTitle}
+                onChangeText={setEventTitle}
+                placeholder="Ej. Festival de música"
+                maxLength={120}
+                accessibilityLabel="Título del evento"
               />
-              <Text style={[styles.navText, active && styles.navTextActive]}>
-                {tab.name}
+
+              <Text style={styles.formLabel}>Descripción</Text>
+              <TextInput
+                style={[styles.formInput, styles.formMultiline]}
+                value={eventDescription}
+                onChangeText={setEventDescription}
+                placeholder="Describe tu evento..."
+                multiline
+                numberOfLines={3}
+                maxLength={1000}
+                accessibilityLabel="Descripción del evento"
+              />
+
+              <Text style={styles.formLabel}>Categoría *</Text>
+              <TextInput
+                style={styles.formInput}
+                value={eventCategory}
+                onChangeText={setEventCategory}
+                placeholder="Música, Tecnología, Deportes..."
+                accessibilityLabel="Categoría del evento"
+              />
+
+              <Text style={styles.formLabel}>Fecha y hora *</Text>
+              <TextInput
+                style={styles.formInput}
+                value={eventDate}
+                onChangeText={setEventDate}
+                placeholder="AAAA-MM-DDTHH:mm"
+                accessibilityLabel="Fecha y hora del evento"
+              />
+              <Text style={styles.formHint}>
+                Formato: año-mes-día T hora:minutos. Ejemplo: 2027-02-20T18:00
               </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+
+              <Text style={styles.formLabel}>Ubicación *</Text>
+              <TextInput
+                style={styles.formInput}
+                value={eventLocation}
+                onChangeText={setEventLocation}
+                placeholder="Ciudad o dirección"
+                accessibilityLabel="Ubicación del evento"
+              />
+
+              <Text style={styles.formLabel}>Precio en pesos chilenos</Text>
+              <TextInput
+                style={styles.formInput}
+                value={eventPrice}
+                onChangeText={setEventPrice}
+                placeholder="0 para eventos gratuitos"
+                keyboardType="decimal-pad"
+                accessibilityLabel="Precio del evento"
+              />
+
+              <Text style={styles.formLabel}>Capacidad (opcional)</Text>
+              <TextInput
+                style={styles.formInput}
+                value={eventCapacity}
+                onChangeText={setEventCapacity}
+                placeholder="Cantidad máxima de asistentes"
+                keyboardType="number-pad"
+                accessibilityLabel="Capacidad del evento"
+              />
+
+              {!!error && (
+                <View style={styles.errorBox} accessibilityRole="alert">
+                  <Ionicons name="alert-circle-outline" size={19} color={COLORS.danger} />
+                  <Text style={styles.errorText}>{error}</Text>
+                </View>
+              )}
+
+              <TouchableOpacity
+                style={[styles.primaryButton, savingEvent && styles.buttonDisabled]}
+                onPress={handleSaveEvent}
+                disabled={savingEvent}
+                accessibilityRole="button"
+              >
+                {savingEvent ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryButtonText}>
+                    {editingEvent ? 'Guardar cambios' : 'Publicar evento'}
+                  </Text>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.cancelModalButton}
+                onPress={() => setEventModalVisible(false)}
+                disabled={savingEvent}
+                accessibilityRole="button"
+              >
+                <Text style={styles.cancelModalText}>Cancelar</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
+  screen: {
     flex: 1,
-    backgroundColor: '#FAF9FC',
+    backgroundColor: COLORS.background,
   },
-  header: {
-    height: 65,
-    paddingHorizontal: 22,
+  loadingScreen: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logoMark: {
+    width: 62,
+    height: 62,
+    borderRadius: 20,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  brandLoading: {
+    fontSize: 29,
+    fontWeight: '800',
+    color: COLORS.text,
+    letterSpacing: -1,
+    marginBottom: 30,
+  },
+  loadingText: {
+    color: COLORS.muted,
+    marginTop: 14,
+    fontSize: 14,
+  },
+  authScreen: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  authKeyboard: {
+    flex: 1,
+  },
+  authContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 32,
+  },
+  authBrand: {
+    alignItems: 'center',
+    marginBottom: 30,
+  },
+  brandName: {
+    fontSize: 25,
+    fontWeight: '800',
+    color: COLORS.text,
+    letterSpacing: -0.8,
+  },
+  brandSubtitle: {
+    color: COLORS.muted,
+    fontSize: 14,
+    marginTop: 5,
+  },
+  authCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 24,
+    padding: 23,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  authTitle: {
+    fontSize: 25,
+    fontWeight: '800',
+    color: COLORS.text,
+    marginBottom: 7,
+  },
+  authDescription: {
+    fontSize: 14,
+    color: COLORS.muted,
+    lineHeight: 21,
+    marginBottom: 25,
+  },
+  inputGroup: {
+    marginBottom: 17,
+  },
+  inputLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.text,
+    marginBottom: 8,
+  },
+  inputWrapper: {
+    minHeight: 53,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 13,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#FDFCFF',
+  },
+  textInput: {
+    flex: 1,
+    color: COLORS.text,
+    fontSize: 15,
+    paddingVertical: 12,
+  },
+  primaryButton: {
+    minHeight: 54,
+    backgroundColor: COLORS.primary,
+    borderRadius: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    marginTop: 7,
+  },
+  buttonDisabled: {
+    opacity: 0.65,
+  },
+  primaryButtonText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 15,
+  },
+  authSwitch: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    marginTop: 23,
+  },
+  authSwitchText: {
+    color: COLORS.muted,
+    fontSize: 13,
+  },
+  authSwitchLink: {
+    color: COLORS.primary,
+    fontWeight: '800',
+    fontSize: 13,
+  },
+  authFooter: {
+    textAlign: 'center',
+    color: COLORS.muted,
+    fontSize: 10,
+    letterSpacing: 2,
+    marginTop: 28,
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 9,
+    padding: 12,
+    backgroundColor: '#FFF0F1',
+    borderRadius: 11,
+    marginBottom: 14,
+  },
+  errorText: {
+    flex: 1,
+    color: COLORS.danger,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  homeContent: {
+    paddingHorizontal: 21,
+    paddingTop: 12,
+    paddingBottom: 35,
+  },
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: 29,
   },
-  brand: {
+  brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,
   },
-  logo: {
-    width: 35,
-    height: 35,
+  smallLogo: {
+    width: 34,
+    height: 34,
     borderRadius: 11,
-    backgroundColor: '#7854B5',
+    backgroundColor: COLORS.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  brandName: {
-    fontSize: 23,
+  profileButton: {
+    width: 43,
+    height: 43,
+    borderRadius: 15,
+    backgroundColor: COLORS.softPurple,
+    borderWidth: 1,
+    borderColor: '#E1D9FA',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileInitial: {
+    color: COLORS.primaryDark,
     fontWeight: '800',
-    letterSpacing: -0.8,
-    color: '#292536',
+    fontSize: 17,
   },
-  notificationButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    backgroundColor: '#F0EDF5',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  notificationDot: {
-    position: 'absolute',
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#E77D88',
-    top: 9,
-    right: 10,
-    borderWidth: 1.5,
-    borderColor: '#F0EDF5',
-  },
-  scrollContent: {
-    paddingHorizontal: 21,
-    paddingBottom: 25,
-  },
-  greeting: {
-    marginTop: 17,
+  welcomeBlock: {
     marginBottom: 22,
   },
-  eyebrow: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.8,
-    color: '#8B70B9',
-    marginBottom: 9,
+  greeting: {
+    fontSize: 14,
+    color: COLORS.primary,
+    fontWeight: '700',
+    marginBottom: 8,
   },
-  heading: {
-    fontSize: 29,
+  heroTitle: {
+    fontSize: 30,
     lineHeight: 36,
     fontWeight: '800',
-    letterSpacing: -0.9,
-    color: '#292536',
+    letterSpacing: -1,
+    color: COLORS.text,
+    maxWidth: 310,
+  },
+  heroSubtitle: {
+    color: COLORS.muted,
+    fontSize: 14,
+    lineHeight: 21,
+    marginTop: 9,
     maxWidth: 320,
   },
-  subtitle: {
-    fontSize: 13,
-    color: '#898493',
-    marginTop: 8,
-    lineHeight: 19,
-  },
   searchBox: {
-    height: 53,
-    backgroundColor: '#FFFFFF',
+    height: 54,
     borderRadius: 15,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     paddingHorizontal: 15,
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#EFECF3',
+    gap: 10,
     marginBottom: 27,
   },
   searchInput: {
     flex: 1,
-    fontSize: 13,
-    color: '#292536',
-    marginLeft: 10,
+    fontSize: 14,
+    color: COLORS.text,
     paddingVertical: 10,
   },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 14,
+  sectionHeading: {
+    marginBottom: 13,
   },
   sectionTitle: {
-    fontSize: 18,
+    fontSize: 19,
     fontWeight: '800',
-    color: '#302B3C',
-    letterSpacing: -0.3,
-  },
-  sectionCaption: {
-    fontSize: 12,
-    color: '#96909F',
-    marginTop: 4,
-  },
-  seeAll: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#7854B5',
+    color: COLORS.text,
+    letterSpacing: -0.4,
   },
   categoryList: {
     gap: 9,
-    paddingBottom: 29,
+    paddingBottom: 27,
   },
-  category: {
-    height: 40,
-    paddingHorizontal: 13,
+  categoryChip: {
+    paddingHorizontal: 17,
+    minHeight: 39,
+    justifyContent: 'center',
     borderRadius: 13,
-    backgroundColor: '#F0EDF5',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
-  categoryActive: {
-    backgroundColor: '#7854B5',
+  categoryChipSelected: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
   },
   categoryText: {
-    fontSize: 12,
+    fontSize: 13,
+    color: COLORS.muted,
     fontWeight: '600',
-    color: '#716B7D',
   },
-  categoryTextActive: {
+  categoryTextSelected: {
     color: '#FFFFFF',
+  },
+  eventsHeading: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  eventsSubtitle: {
+    fontSize: 12,
+    color: COLORS.muted,
+    marginTop: 4,
+  },
+  refreshButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: COLORS.softPurple,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  eventList: {
+    gap: 16,
   },
   eventCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
     borderRadius: 19,
     overflow: 'hidden',
-    marginBottom: 17,
     borderWidth: 1,
-    borderColor: '#F0EDF3',
+    borderColor: COLORS.border,
   },
-  eventArtwork: {
-    height: 145,
+  eventVisual: {
+    height: 125,
+    backgroundColor: '#8064D8',
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
+    overflow: 'hidden',
   },
-  artworkCircle: {
-    width: 83,
-    height: 83,
-    borderRadius: 42,
-    backgroundColor: 'rgba(255,255,255,0.55)',
+  eventVisualCircle: {
+    width: 76,
+    height: 76,
+    borderRadius: 25,
+    backgroundColor: 'rgba(255,255,255,0.17)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  artworkLabel: {
+  eventCategoryBadge: {
     position: 'absolute',
-    bottom: 11,
-    right: 14,
-    fontSize: 9,
-    letterSpacing: 2,
-    fontWeight: '800',
-    color: '#66577C',
-    opacity: 0.7,
-  },
-  featuredBadge: {
-    position: 'absolute',
-    top: 12,
-    left: 12,
-    paddingHorizontal: 9,
+    left: 13,
+    top: 13,
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    borderRadius: 9,
+    paddingHorizontal: 11,
     paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#7854B5',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
   },
-  featuredText: {
-    fontSize: 9,
+  eventCategoryText: {
+    fontSize: 11,
     fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: 0.5,
+    color: COLORS.primaryDark,
   },
   eventInfo: {
-    padding: 15,
-  },
-  eventCategory: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#8B70B9',
-    letterSpacing: 1.2,
-    marginBottom: 6,
+    padding: 16,
   },
   eventTitle: {
-    fontSize: 16,
+    color: COLORS.text,
+    fontSize: 17,
     fontWeight: '800',
-    color: '#302B3C',
-    marginBottom: 11,
+    lineHeight: 23,
+    marginBottom: 7,
+  },
+  eventDescription: {
+    fontSize: 13,
+    color: COLORS.muted,
+    lineHeight: 19,
+    marginBottom: 10,
   },
   eventDetail: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    marginBottom: 7,
+    gap: 8,
+    marginTop: 8,
   },
-  detailText: {
-    fontSize: 11,
-    color: '#898493',
-    flexShrink: 1,
+  eventDetailText: {
+    color: COLORS.muted,
+    fontSize: 12,
+    flex: 1,
   },
-  eventFooter: {
-    borderTopWidth: 1,
-    borderTopColor: '#F1EEF4',
-    marginTop: 7,
-    paddingTop: 11,
+  eventBottom: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    marginTop: 14,
+    paddingTop: 12,
   },
   eventPrice: {
-    fontSize: 16,
+    color: COLORS.success,
     fontWeight: '800',
-    color: '#302B3C',
+    fontSize: 15,
   },
-  arrowButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 11,
-    backgroundColor: '#7854B5',
-    alignItems: 'center',
-    justifyContent: 'center',
+  eventOrganizer: {
+    color: COLORS.muted,
+    fontSize: 11,
+    maxWidth: '55%',
   },
   emptyState: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 28,
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 25,
+    marginTop: 3,
+  },
+  emptyIcon: {
+    width: 70,
+    height: 70,
+    borderRadius: 23,
+    backgroundColor: COLORS.softPurple,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 15,
+  },
+  emptyTitle: {
+    color: COLORS.text,
+    fontSize: 17,
+    fontWeight: '800',
+    marginBottom: 7,
+  },
+  emptyDescription: {
+    color: COLORS.muted,
+    textAlign: 'center',
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  clearButton: {
+    paddingHorizontal: 17,
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: COLORS.softPurple,
+    marginTop: 17,
+  },
+  clearButtonText: {
+    color: COLORS.primaryDark,
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  footer: {
+    alignItems: 'center',
+    paddingTop: 30,
+    paddingBottom: 10,
+  },
+  footerText: {
+    color: COLORS.muted,
+    fontSize: 12,
+  },
+  footerBrand: {
+    color: COLORS.primary,
+    fontWeight: '800',
+    fontSize: 10,
+    letterSpacing: 2,
+    marginTop: 7,
+  },
+  createEventButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9,
+    backgroundColor: COLORS.primary,
+    borderRadius: 14,
+    paddingVertical: 14,
+    marginBottom: 20,
+  },
+  createEventButtonText: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+    fontSize: 14,
+  },
+  eventActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 13,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  editEventButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: COLORS.softPurple,
+  },
+  editEventText: {
+    color: COLORS.primary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  deleteEventButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    backgroundColor: '#FCEDEF',
+  },
+  deleteEventText: {
+    color: COLORS.danger,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(25, 20, 45, 0.48)',
+  },
+  eventModal: {
+    maxHeight: '92%',
+    backgroundColor: COLORS.background,
+    borderTopLeftRadius: 25,
+    borderTopRightRadius: 25,
+    paddingHorizontal: 22,
+    paddingTop: 23,
+    paddingBottom: 28,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 20,
   },
-  emptyTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#302B3C',
-    marginTop: 10,
-  },
-  emptyText: {
-    fontSize: 12,
-    color: '#898493',
-    marginTop: 5,
-    textAlign: 'center',
-  },
-  bottomMessage: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 7,
-    marginTop: 5,
-    marginBottom: 8,
-  },
-  bottomMessageText: {
-    fontSize: 11,
-    color: '#898493',
-  },
-  bottomNav: {
-    minHeight: 67,
-    paddingTop: 8,
-    paddingBottom: 5,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#F0EDF3',
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-  },
-  navItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-    minHeight: 48,
-  },
-  navText: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#9691A1',
-  },
-  navTextActive: {
-    color: '#7854B5',
+  modalTitle: {
+    color: COLORS.text,
+    fontSize: 22,
     fontWeight: '800',
   },
-});
+  modalSubtitle: {
+    color: COLORS.muted,
+    fontSize: 12,
+    marginTop: 4,
+  },
+  formLabel: {
+    color: COLORS.text,
+    fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 7,
+    marginTop: 12,
+  },
+  formInput: {
+    minHeight: 48,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12,
+    backgroundColor: COLORS.surface,
+    color: COLORS.text,
+    paddingHorizontal: 13,
+    fontSize: 14,
+  },
+  formMultiline: {
+    minHeight: 85,
+    paddingTop: 12,
+    textAlignVertical: 'top',
+  },
+  formHint: {
+    color: COLORS.muted,
+    fontSize: 11,
+    marginTop: 5,
+  },
+  cancelModalButton: {
+    alignItems: 'center',
+    paddingVertical: 14,
+    marginTop: 5,
+  },
+  cancelModalText: {
+    color: COLORS.muted,
+    fontWeight: '700',
+    fontSize: 14,
+  },});
