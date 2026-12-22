@@ -1,58 +1,73 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Evendra API
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+API REST desarrollada con Laravel 13 para administrar usuarios y eventos de la aplicación móvil Evendra.
 
-## About Laravel
+## Requisitos
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+- PHP 8.3 o superior.
+- Composer 2.
+- MySQL 8 o compatible.
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Instalación
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+Desde la carpeta `api`, ejecutar:
 
-## Learning Laravel
+    composer install
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+Configurar el archivo `.env` con los datos de conexión a MySQL. La base de datos utilizada por el proyecto es:
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+    evendra_db
 
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
+Generar la clave de Laravel:
 
-## Agentic Development
+    php artisan key:generate
 
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+Ejecutar las migraciones:
 
-```bash
-composer require laravel/boost --dev
+    php artisan migrate
 
-php artisan boost:install
-```
+Crear el enlace de almacenamiento público:
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+    php artisan storage:link
 
-## Contributing
+## Ejecución
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Para permitir conexiones desde un dispositivo conectado a la misma red, iniciar el servidor con:
 
-## Code of Conduct
+    php artisan serve --host=0.0.0.0 --port=8000
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+La dirección IP del computador debe coincidir con la configurada en la aplicación móvil. También puede ser necesario permitir el puerto 8000 en el firewall de Windows.
 
-## Security Vulnerabilities
+## Rutas principales
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+| Método | Ruta | Descripción |
+|---|---|---|
+| POST | /api/register | Registro de usuario |
+| POST | /api/login | Inicio de sesión |
+| POST | /api/logout | Cierre de sesión |
+| GET | /api/user | Consulta del usuario autenticado |
+| GET | /api/events | Listado de eventos |
+| GET | /api/events/{event} | Consulta de un evento |
+| POST | /api/events | Creación de evento |
+| PUT | /api/events/{event} | Actualización de evento |
+| POST | /api/events/{event}/image | Carga de fotografía |
+| DELETE | /api/events/{event} | Eliminación de evento |
 
-## License
+Las rutas de gestión requieren autenticación mediante Laravel Sanctum.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+## Almacenamiento de imágenes
+
+Las fotografías se almacenan en el disco público de Laravel. El enlace `public/storage` permite acceder a los archivos almacenados.
+
+## Pruebas
+
+Ejecutar las pruebas automatizadas con:
+
+    php artisan test
+
+## Tecnologías
+
+- Laravel 13.
+- PHP 8.3.
+- MySQL.
+- Laravel Sanctum.
