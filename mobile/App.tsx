@@ -231,19 +231,55 @@ export default function App() {
   const captureEventLocation = async () => {
     setGpsLoading(true);
     try {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (permission.status !== 'granted') {
-        Alert.alert('Permiso necesario', 'Debes permitir el acceso a la ubicacion.');
+      const servicesEnabled = await Location.hasServicesEnabledAsync();
+
+      if (!servicesEnabled) {
+        Alert.alert(
+          'Ubicacion desactivada',
+          'Activa los servicios de ubicacion de tu dispositivo e intenta nuevamente.'
+        );
         return;
       }
-      const position = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
+
+      const permission = await Location.requestForegroundPermissionsAsync();
+
+      if (permission.status !== 'granted') {
+        Alert.alert(
+          'Permiso necesario',
+          'Debes permitir el acceso a la ubicacion para registrar el lugar del evento.'
+        );
+        return;
+      }
+
+      const recentPosition = await Location.getLastKnownPositionAsync({
+        maxAge: 120000,
+        requiredAccuracy: 1000,
       });
+
+      const position = recentPosition ??
+        await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+
+      if (!position) {
+        throw new Error('No hay una ubicacion reciente disponible.');
+      }
+
       setEventLatitude(position.coords.latitude);
       setEventLongitude(position.coords.longitude);
-      Alert.alert('Ubicacion registrada', 'Las coordenadas GPS se agregaron al evento.');
-    } catch {
-      Alert.alert('Error de ubicacion', 'No fue posible obtener las coordenadas GPS.');
+
+      Alert.alert(
+        'Ubicacion registrada',
+        'Las coordenadas se agregaron correctamente al evento.'
+      );
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error('Error GPS Evendra:', detail);
+
+      Alert.alert(
+        'GPS no disponible',
+        'No fue posible obtener la ubicacion. Comprueba la señal GPS o la conexion de ubicacion del dispositivo e intenta nuevamente.'
+      );
     } finally {
       setGpsLoading(false);
     }
